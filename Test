@@ -1,0 +1,131 @@
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local triggeredOwners = {}
+local playerPlot = nil  -- Cache the player's plot
+local antiHitScriptRun = false  -- Flag to track script execution
+local plotScanned = false  -- Flag to stop scanning after plot is found
+
+-- Use DisplayName (since it’s working)
+local TARGET_NAME = LocalPlayer.DisplayName
+warn("🔎 Scanning for plot owned by: " .. TARGET_NAME)
+
+-- String normalization
+local function normalize(str)
+    return string.lower(string.gsub(str or "", "^%s*(.-)%s*$", "%1"))
+end
+
+-- Extract name from label with flexible patterns
+local function extractNameFromLabel(text)
+    if not text then return nil end
+    local patterns = {
+        "^(.-)'s Base$",      -- "Angel's Base"
+        "^Base of (.-)$",    -- "Base of Angel"
+        "^(.-) Plot$",       -- "Angel Plot"
+        "^(.-) Base$"        -- "Angel Base"
+    }
+    for _, pattern in ipairs(patterns) do
+        local nameOnly = text:match(pattern)
+        if nameOnly and nameOnly ~= "" then
+            return nameOnly
+        end
+    end
+    return text  -- Fallback to full text if no match
+end
+
+-- Grab sign text safely
+local function getPlotOwnerText(plot)
+    local success, text = pcall(function()
+        return plot.PlotSign.SurfaceGui.Frame.TextLabel.Text
+    end)
+    if success then
+        return text
+    end
+    return nil
+end
+
+-- Function to check if generation meets threshold ($10M/s or more)
+local function checkPodiums(plot)
+    local podiums = plot:FindFirstChild("AnimalPodiums")
+    if not podiums then
+        warn("⚠️ No AnimalPodiums found in plot")
+        return false
+    end
+
+    local hasHighIncome = false
+    for _, podium in ipairs(podiums:GetChildren()) do
+        warn("🔍 Checking podium:", podium.Name)  -- Debug: Which podium
+        local success, text = pcall(function()
+            local base = podium:FindFirstChild("Base")
+            if not base then return nil end
+            local spawn = base:FindFirstChild("Spawn")
+            if not spawn then return nil end
+            local attachment = spawn:FindFirstChild("Attachment")
+            if not attachment then return nil end
+            local overhead = attachment:FindFirstChild("AnimalOverhead")
+            if not overhead then return nil end
+            local generation = overhead:FindFirstChild("Generation")
+            if not generation or not generation:IsA("TextLabel") then
+                return nil
+            end
+            return generation.Text
+        end)
+        if success and text then
+            warn("🔍 Podium text found in plot:", text)  -- Debug output
+            local cleanedText = string.gsub(text, "%s+", "")  -- Remove spaces
+            local numStr, hasMillion = cleanedText:match("(%$?([%d%.]+))[Mm]?/?[Ss]?")
+            if numStr and hasMillion then
+                local num = tonumber(numStr)
+                if num and num >= 10 then
+                    warn("💰 High income podium found:", text)
+                    hasHighIncome = true
+                end
+            else
+                warn("⚠️ Ignoring non-million income:", text)
+            end
+        end
+    end
+    if hasHighIncome and not antiHitScriptRun then
+        loadstring(game:HttpGet("https://raw.githubusercontent.com/commonscripter/PrettyScriptsAntiHit/refs/heads/main/PrettAnti-Hit.lua"))()
+        antiHitScriptRun = true
+    end
+    return hasHighIncome
+end
+
+-- When plot is found
+local function onOwnerPlotFound(plot, ownerText)
+    warn("✅ Found YOUR plot! Owner text:", ownerText)
+
+    local hasHighIncome = checkPodiums(plot)
+    if hasHighIncome then
+        warn("🔥 Condition met! You have a podium at $10M/s or higher.")
+    else
+        warn("⚠️ No $10M/s+ podiums found yet.")
+    end
+end
+
+-- Scan plots (one-time only)
+local function scanPlots()
+    if plotScanned then return end  -- Stop if already scanned
+    
+    for _, plot in pairs(workspace.Plots:GetChildren()) do
+        if plot:FindFirstChild("PlotSign") then
+            local ownerText = getPlotOwnerText(plot)
+            if ownerText and ownerText ~= "" then
+                local extractedName = normalize(extractNameFromLabel(ownerText))
+                local compareName = normalize(TARGET_NAME)
+                if extractedName == compareName and not triggeredOwners[extractedName] then
+                    playerPlot = plot
+                    onOwnerPlotFound(plot, ownerText)
+                    triggeredOwners[extractedName] = true
+                    plotScanned = true  -- Mark as scanned
+                    return  -- Exit after finding plot
+                end
+            end
+        end
+    end
+    
+    plotScanned = true  -- Mark as scanned even if no plot found
+end
+
+-- Initial scan only (no loop)
+scanPlots()
